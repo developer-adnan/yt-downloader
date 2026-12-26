@@ -11,8 +11,8 @@ android {
         applicationId = "app.ytdownloader"
         minSdk = 29 // Android 10: saving to Music/ and Movies/ needs no storage permission
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
     // One APK per phone type keeps each about half the size.
     splits {

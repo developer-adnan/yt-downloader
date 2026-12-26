@@ -6,7 +6,9 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -69,27 +79,54 @@ class MainActivity : ComponentActivity() {
         val items by Downloads.items.collectAsState()
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var app by rememberSaveable { mutableIntStateOf(0) }
+        val downloadsList = rememberLazyListState()
+        val statusList = rememberLazyListState()
         val statuses = rememberStatuses(WhatsApp.entries[app])
-        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                Text("YT Downloader", Modifier.padding(4.dp, 12.dp, 4.dp, 8.dp), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Segmented(listOf("Downloads", "Statuses"), tab, "tab") { tab = it }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+            // Each tab keeps its own scroll position.
+            LazyColumn(Modifier.fillMaxSize(), if (tab == 0) downloadsList else statusList,
+                PaddingValues(16.dp, 8.dp, 16.dp, bottom + 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Text(if (tab == 0) "Downloads" else "Statuses", Modifier.padding(4.dp, 12.dp, 4.dp, 6.dp).semantics { heading() },
+                        fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                }
+                if (tab == 1) {
+                    item { Segmented(WhatsApp.entries.map { it.label }, app, "app") { app = it } }
+                    statusItems(statuses)
+                    return@LazyColumn
+                }
+                item { LinkBox() }
+                item { FolderRow() }
+                if (items.isEmpty()) item {
+                    Note(R.drawable.ic_download, "Nothing here yet", "In YouTube, Facebook, Instagram or TikTok, tap Share on a video and choose YT Downloader.")
+                } else item { Text("Recent", Modifier.padding(4.dp, 10.dp, 4.dp, 0.dp).semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                items(items.chunked(2), key = { it.first().id }) { pair ->
+                    Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { key(it.id) { Card(it, Modifier.weight(1f).fillMaxHeight()) } }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                item { EngineRow() }
             }
-            if (tab == 1) {
-                item { Segmented(WhatsApp.entries.map { it.label }, app, "app") { app = it } }
-                statusItems(statuses)
-                return@LazyColumn
-            }
-            item { LinkBox() }
-            if (items.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(20.dp)) {
-                    Text("Nothing here yet", fontWeight = FontWeight.SemiBold)
-                    Text("In YouTube, Facebook, Instagram or TikTok, tap Share on a video and choose YT Downloader. You can also paste a link above.",
-                        Modifier.padding(top = 4.dp), color = p.muted)
+            TabBar(tab, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 12.dp)) { tab = it }
+        }
+    }
+
+    /** Floats above the list. Nearly solid, so the rows passing under it do not show through the labels. */
+    @Composable
+    private fun TabBar(selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
+        val p = LocalPalette.current
+        Row(modifier.shadow(14.dp, CircleShape).background(p.bg).glass(CircleShape).padding(5.dp).selectableGroup()) {
+            listOf("Downloads" to R.drawable.ic_download, "Statuses" to R.drawable.ic_status).forEachIndexed { i, (text, icon) ->
+                val on = i == selected
+                val color = if (on) p.tint else p.muted
+                Column(Modifier.width(118.dp).height(54.dp).clip(CircleShape).background(if (on) p.fill.copy(alpha = .14f) else Color.Transparent)
+                    .selectable(on, role = Role.Tab) { onSelect(i) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                    Icon(painterResource(icon), null, Modifier.size(22.dp), tint = color)
+                    Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            items(items, key = { it.id }) { Row(it, Modifier.animateItem()) }
-            item { EngineRow() }
         }
     }
 
@@ -98,49 +135,77 @@ class MainActivity : ComponentActivity() {
         val p = LocalPalette.current
         var link by remember { mutableStateOf("") }
         val go = { openLink(link); if (Links.find(link) != null) link = "" }
-        Row(Modifier.fillMaxWidth().height(54.dp).glass(CircleShape).padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                if (link.isEmpty()) Text("Video link", color = p.muted)
-                BasicTextField(link, { link = it }, Modifier.fillMaxWidth(), textStyle = TextStyle(p.text, 15.sp), singleLine = true,
+        Row(Modifier.fillMaxWidth().height(60.dp).glass(CircleShape).padding(start = 18.dp, end = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_link), null, Modifier.size(22.dp), tint = p.muted)
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                if (link.isEmpty()) Text("Video link", color = p.muted, fontSize = 16.sp)
+                BasicTextField(link, { link = it }, Modifier.fillMaxWidth().semantics { contentDescription = "Video link" }, textStyle = TextStyle(p.text, 16.sp), singleLine = true,
                     cursorBrush = SolidColor(p.fill), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions { go() })
             }
-            LinkText(if (link.isEmpty()) "Paste" else "Open") {
+            Box(Modifier.height(46.dp).clip(CircleShape).background(p.fill).clickable(role = Role.Button) {
                 if (link.isEmpty()) getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let { link = it.toString() }
                 if (link.isEmpty()) toast("Copy a video link first") else go()
+            }.padding(horizontal = 22.dp), Alignment.Center) {
+                Text(if (link.isEmpty()) "Paste" else "Open", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
     }
 
     @Composable
-    private fun Row(item: Download, modifier: Modifier) {
+    private fun FolderRow() {
+        val p = LocalPalette.current
+        var folder by remember { mutableStateOf(SaveFolder.get(this)) }
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) { SaveFolder.set(this, uri); folder = uri }
+        }
+        Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(22.dp), tint = p.muted)
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text("Save to", color = p.muted, fontSize = 12.sp)
+                Text(folder?.let(SaveFolder::label) ?: "Music and Movies", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            }
+            if (folder != null) LinkText("Reset") { SaveFolder.set(this@MainActivity, null); folder = null }
+            LinkText("Change") { runCatching { picker.launch(SaveFolder.start(folder)) }.onFailure { toast("This phone has no folder picker") } }
+        }
+    }
+
+    /** Picture on top, name below. */
+    @Composable
+    private fun Card(item: Download, modifier: Modifier) {
         val p = LocalPalette.current
         val thumb = rememberImage(listOfNotNull(item.thumb))
-        Row(modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp))
-            .clickable(item.status == Status.DONE, onClickLabel = "Open") { launch(DownloadService.openIntent(item)) }
-            .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(84.dp, 50.dp).clip(RoundedCornerShape(12.dp)).background(p.well)) {
+        Column(modifier.glass(RoundedCornerShape(24.dp))
+            .clickable(item.status == Status.DONE, onClickLabel = "Open") { launch(DownloadService.openIntent(item)) }.padding(7.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1.35f).clip(RoundedCornerShape(18.dp)).background(p.well), Alignment.Center) {
+                Icon(painterResource(if (item.mp3) R.drawable.ic_music else R.drawable.ic_video), null, Modifier.size(30.dp), tint = p.muted)
                 if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Text(if (item.mp3) "MP3" else "MP4", Modifier.align(Alignment.TopStart).padding(7.dp).clip(CircleShape).background(Color(0xA6000000)).padding(9.dp, 3.dp),
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                Text(DownloadService.statusText(item), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
-                    color = if (item.status == Status.FAILED) p.err else p.muted)
-                if (item.status.active) {
-                    val bar = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp)
-                    if (item.percent >= 0) LinearProgressIndicator({ item.percent / 100f }, bar, color = p.fill, trackColor = p.line, drawStopIndicator = {})
-                    else LinearProgressIndicator(bar, color = p.fill, trackColor = p.line)
-                }
+            Text(item.title, Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), minLines = 2, maxLines = 2, fontSize = 14.sp, lineHeight = 18.sp,
+                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            if (item.status.active) {
+                val bar = Modifier.fillMaxWidth().padding(6.dp, 8.dp, 6.dp, 0.dp).height(4.dp)
+                if (item.percent >= 0) LinearProgressIndicator({ item.percent / 100f }, bar, color = p.fill, trackColor = p.line, drawStopIndicator = {})
+                else LinearProgressIndicator(bar, color = p.fill, trackColor = p.line)
             }
-            when {
-                item.status.active -> RoundIcon(R.drawable.ic_close, "Cancel") { startService(DownloadService.cancelIntent(this@MainActivity, item.id)) }
-                item.status == Status.DONE -> RoundIcon(R.drawable.ic_share, "Share") { launch(DownloadService.shareIntent(item)) }
-                else -> {
-                    RoundIcon(R.drawable.ic_retry, "Retry") {
-                        Downloads.remove(item.id)
-                        DownloadService.start(this@MainActivity, item.copy(status = Status.QUEUED, error = null))
+            if (item.status == Status.FAILED) Text(DownloadService.statusText(item), Modifier.padding(6.dp, 4.dp, 6.dp, 0.dp), color = p.err,
+                fontSize = 12.sp, lineHeight = 16.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp), Arrangement.End, Alignment.CenterVertically) {
+                if (item.status != Status.FAILED) Text(if (item.status == Status.DONE) item.label.substringAfter(" · ") else DownloadService.statusText(item),
+                    Modifier.weight(1f), color = p.muted, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2)
+                when {
+                    item.status.active -> RoundIcon(R.drawable.ic_close, "Cancel") { startService(DownloadService.cancelIntent(this@MainActivity, item.id)) }
+                    item.status == Status.DONE -> RoundIcon(R.drawable.ic_share, "Share") { launch(DownloadService.shareIntent(item)) }
+                    else -> {
+                        RoundIcon(R.drawable.ic_retry, "Retry") {
+                            Downloads.remove(item.id)
+                            DownloadService.start(this@MainActivity, item.copy(status = Status.QUEUED, error = null))
+                        }
+                        RoundIcon(R.drawable.ic_close, "Remove") { Downloads.remove(item.id) }
                     }
-                    RoundIcon(R.drawable.ic_close, "Remove") { Downloads.remove(item.id) }
                 }
             }
         }

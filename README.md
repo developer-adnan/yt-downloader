@@ -37,7 +37,9 @@ cd android
 
 The APKs are in `android/app/build/outputs/apk/release`. `arm64-v8a` is for most phones, `armeabi-v7a` for old 32-bit ones. Release builds are signed with your local debug key.
 
-Files are saved in `Music/YT-Tool`, `Movies/YT-Tool` and `Pictures/YT-Tool`.
+Files are saved in `Music/YT-Tool`, `Movies/YT-Tool` and `Pictures/YT-Tool`. Tap Change next to "Save to" to pick another folder.
+
+WhatsApp and WA Business each need folder access once, under Statuses. Dual Apps and work profile copies cannot be read.
 
 ## Known limits
 

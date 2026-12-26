@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.text.format.DateUtils
 import android.util.Size
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,9 +41,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class WhatsApp(val label: String, val folder: String) {
-    PERSONAL("WhatsApp", "Android/media/com.whatsapp/WhatsApp"),
-    BUSINESS("WA Business", "Android/media/com.whatsapp.w4b/WhatsApp Business"),
+/** [folders]: where the app keeps its files, the current place first and then the one from before Android 11. */
+enum class WhatsApp(val label: String, val id: String, val folders: List<String>) {
+    PERSONAL("WhatsApp", "com.whatsapp", listOf("Android/media/com.whatsapp/WhatsApp", "WhatsApp")),
+    BUSINESS("WA Business", "com.whatsapp.w4b", listOf("Android/media/com.whatsapp.w4b/WhatsApp Business", "WhatsApp Business")),
 }
 
 data class StatusFile(val uri: Uri, val name: String, val mime: String, val time: Long) {
@@ -53,23 +55,37 @@ data class StatusFile(val uri: Uri, val name: String, val mime: String, val time
 object Statuses {
     private const val STORAGE = "com.android.externalstorage.documents"
 
-    fun startFolder(app: WhatsApp): Uri = DocumentsContract.buildDocumentUri(STORAGE, "primary:${app.folder}")
+    fun startFolder(app: WhatsApp): Uri = DocumentsContract.buildDocumentUri(STORAGE, "primary:${app.folders[0]}")
 
-    /** The WhatsApp folder the user allowed, if any. */
-    fun allowed(context: Context, app: WhatsApp): Uri? = context.contentResolver.persistedUriPermissions
-        .find { it.isReadPermission && accepts(app, it.uri) }?.uri
+    /** The folders the user allowed that can hold this app's statuses. */
+    fun allowed(context: Context, app: WhatsApp): List<Uri> = context.contentResolver.persistedUriPermissions
+        .filter { it.isReadPermission && accepts(app, it.uri) }.map { it.uri }
 
     fun accepts(app: WhatsApp, tree: Uri): Boolean =
-        tree.authority == STORAGE && DocumentsContract.getTreeDocumentId(tree) == "primary:${app.folder}"
+        tree.authority == STORAGE && statusFolders(app, DocumentsContract.getTreeDocumentId(tree)) { emptyList() }.isNotEmpty()
 
-    fun list(context: Context, tree: Uri): List<StatusFile> {
-        val root = DocumentsContract.getTreeDocumentId(tree)
-        // With two accounts in one WhatsApp, each has its own folder under accounts/.
-        val accounts = children(context, tree, "$root/accounts").map { it.first }
-        return (listOf(root) + accounts).flatMap { base ->
-            children(context, tree, "$base/Media/.Statuses").map { it.second }
-        }.filter { it.mime.startsWith("image/") || it.isVideo }.sortedByDescending { it.time }
+    /**
+     * Status folders reachable from [root], the folder the user picked. That may be the WhatsApp folder, one above it,
+     * or its Media or .Statuses folder. Empty means the wrong folder was picked.
+     */
+    fun statusFolders(app: WhatsApp, root: String, subfolders: (String) -> List<String>): List<String> {
+        fun reaches(folder: String) = folder == root || folder.startsWith(if (root.endsWith(":")) root else "$root/")
+        return app.folders.map { "primary:$it" }.flatMap { base ->
+            when {
+                // With two accounts in one WhatsApp, each has its own folder under accounts/.
+                reaches(base) -> (listOf(base) + subfolders("$base/accounts")).map { "$it/Media/.Statuses" }
+                reaches("$base/Media/.Statuses") -> listOf("$base/Media/.Statuses")
+                else -> emptyList()
+            }
+        }
     }
+
+    fun list(context: Context, app: WhatsApp, trees: List<Uri>): List<StatusFile> = trees.flatMap { tree ->
+        statusFolders(app, DocumentsContract.getTreeDocumentId(tree)) { id -> children(context, tree, id).map { it.first } }
+            .flatMap { children(context, tree, it) }
+    }.distinctBy { it.first }.map { it.second }.filter { it.mime.startsWith("image/") || it.isVideo }.sortedByDescending { it.time }
+
+    fun installed(context: Context, app: WhatsApp) = context.packageManager.getLaunchIntentForPackage(app.id) != null
 
     fun picture(context: Context, file: StatusFile): Bitmap? =
         runCatching { context.contentResolver.loadThumbnail(file.uri, Size(360, 560), null) }.getOrNull()
@@ -93,55 +109,69 @@ object Statuses {
     }.getOrNull().orEmpty() // the folder does not exist
 }
 
-class StatusState(val app: WhatsApp, val allowed: Boolean, val files: List<StatusFile>?, val ask: () -> Unit)
+class StatusState(val app: WhatsApp, val installed: Boolean, val allowed: Boolean, val files: List<StatusFile>?, val ask: () -> Unit, val open: () -> Unit)
 
 @Composable
-fun rememberStatuses(app: WhatsApp): StatusState {
+fun rememberStatuses(app: WhatsApp): StatusState = key(app) { // so one app's statuses never show under the other
     val context = LocalContext.current
     var version by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { version++; onPauseOrDispose {} } // new statuses may have been viewed meanwhile
-    val tree = remember(app, version) { Statuses.allowed(context, app) }
-    val files by produceState<List<StatusFile>?>(null, app, version) {
-        value = tree?.let { withContext(Dispatchers.IO) { Statuses.list(context, it) } }
+    val trees = remember(version) { Statuses.allowed(context, app) }
+    val installed = remember(version) { Statuses.installed(context, app) }
+    val files by produceState<List<StatusFile>?>(null, version) {
+        value = withContext(Dispatchers.IO) { Statuses.list(context, app, trees) }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         if (Statuses.accepts(app, uri)) {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // This one replaces the earlier choice, unless that is also used for something else.
+            trees.filter { it != uri && it != SaveFolder.get(context) && WhatsApp.entries.none { other -> other != app && Statuses.accepts(other, it) } }
+                .forEach { context.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             version++
-        } else Toast.makeText(context, "Please choose the folder ${app.folder}", Toast.LENGTH_LONG).show()
+        } else Toast.makeText(context, "Wrong folder. Choose ${app.folders[0]}", Toast.LENGTH_LONG).show()
     }
-    return StatusState(app, tree != null, files) {
+    StatusState(app, installed, trees.isNotEmpty(), files, ask = {
         runCatching { picker.launch(Statuses.startFolder(app)) }
             .onFailure { Toast.makeText(context, "This phone has no folder picker", Toast.LENGTH_LONG).show() }
-    }
+    }, open = { context.packageManager.getLaunchIntentForPackage(app.id)?.let(context::startActivity) })
 }
 
 fun LazyListScope.statusItems(state: StatusState) {
     val files = state.files
+    val name = state.app.label
     when {
+        !state.allowed && !state.installed -> item {
+            Note(R.drawable.ic_status, "$name is not on this phone", "Copies made with Dual Apps or a work profile are kept apart by Android, so their statuses cannot be read here.") {
+                LinkText("Choose folder anyway", onClick = state.ask)
+            }
+        }
         !state.allowed -> item {
-            Note("Allow access to ${state.app.label}", "A folder opens next. Tap “Use this folder” at the bottom, then “Allow”. You only do this once.") {
-                PrimaryButton("Choose folder", Modifier.padding(top = 16.dp), onClick = state.ask)
+            Note(R.drawable.ic_status, "Allow access to $name", "A folder opens next. Tap “Use this folder” at the bottom, then “Allow”. WhatsApp and WA Business each need this once.") {
+                PrimaryButton("Choose folder", Modifier.padding(top = 18.dp), onClick = state.ask)
             }
         }
         files == null -> {}
-        files.isEmpty() -> item { Note("No statuses yet", "View a status in ${state.app.label} first, then come back. They disappear after 24 hours.") }
-        else -> items(files.chunked(3), key = { it.first().uri.toString() }) { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        files.isEmpty() -> item {
+            Note(R.drawable.ic_status, "No statuses yet", "View a status in $name until it has fully loaded, then come back. Statuses disappear after 24 hours.") {
+                if (state.installed) PrimaryButton("Open $name", Modifier.padding(top = 18.dp), onClick = state.open)
+                LinkText("Choose folder again", Modifier.padding(top = 4.dp), onClick = state.ask)
+            }
+        }
+        else -> {
+            item {
+                Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (files.size == 1) "1 status" else "${files.size} statuses", Modifier.weight(1f), color = LocalPalette.current.muted, fontSize = 14.sp)
+                    LinkText("Change folder", onClick = state.ask)
+                }
+            }
+            items(files.chunked(3), key = { it.first().uri.toString() }) { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { StatusCell(it, Modifier.weight(1f)) }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
+            }
         }
-    }
-}
-
-@Composable
-private fun Note(title: String, text: String, extra: @Composable () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(20.dp)) {
-        Text(title, fontWeight = FontWeight.SemiBold)
-        Text(text, Modifier.padding(top = 4.dp), color = LocalPalette.current.muted)
-        extra()
     }
 }
 
@@ -154,13 +184,14 @@ private fun StatusCell(file: StatusFile, modifier: Modifier) {
         value = withContext(Dispatchers.IO) { Statuses.picture(context, file)?.asImageBitmap() }
     }
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    Box(modifier.aspectRatio(.66f).glass(RoundedCornerShape(20.dp)).clickable(onClickLabel = "View") {
+    Column(modifier) {
+    Box(Modifier.aspectRatio(.72f).glass(RoundedCornerShape(18.dp)).clickable(onClickLabel = "View") {
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(view) }.onFailure { toast("No app can show this file") }
     }) {
         picture?.let { Image(it, if (file.isVideo) "Video status" else "Photo status", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        if (file.isVideo) Icon(painterResource(R.drawable.ic_video), null, Modifier.padding(8.dp).clip(CircleShape).background(Color(0x80000000)).padding(5.dp).size(18.dp), tint = Color.White)
-        Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(44.dp).clip(CircleShape).background(if (saved) Color(0xFF1D7A3A) else LocalPalette.current.fill)
+        if (file.isVideo) Icon(painterResource(R.drawable.ic_play), null, Modifier.align(Alignment.Center).clip(CircleShape).background(Color(0x80000000)).padding(9.dp).size(20.dp), tint = Color.White)
+        Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(44.dp).clip(CircleShape).background(if (saved) Color(0xFF1D7A3A) else Color(0x99000000))
             .clickable(enabled = !saved, role = Role.Button) {
                 scope.launch {
                     val done = withContext(Dispatchers.IO) { runCatching { saveToLibrary(context, file.name, file.mime, context.contentResolver.openInputStream(file.uri)!!) } }
@@ -170,5 +201,10 @@ private fun StatusCell(file: StatusFile, modifier: Modifier) {
             }, Alignment.Center) {
             Icon(painterResource(if (saved) R.drawable.ic_check else R.drawable.ic_download), if (saved) "Saved" else "Save", Modifier.size(20.dp), tint = Color.White)
         }
+    }
+        // WhatsApp's file names are random codes and do not say who posted, so the kind and time stand in for a name.
+        Text(if (file.isVideo) "Video" else "Photo", Modifier.padding(6.dp, 6.dp, 6.dp, 0.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(DateUtils.getRelativeDateTimeString(context, file.time, DateUtils.MINUTE_IN_MILLIS, DateUtils.DAY_IN_MILLIS * 2, 0).toString().substringBefore(","),
+            Modifier.padding(horizontal = 6.dp), color = LocalPalette.current.muted, fontSize = 12.sp, maxLines = 1)
     }
 }

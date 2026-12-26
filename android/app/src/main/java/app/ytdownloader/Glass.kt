@@ -30,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +128,20 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 fun LinkText(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(text, modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).padding(8.dp, 12.dp),
         color = LocalPalette.current.tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+}
+
+/** A card with an icon, for screens that have nothing to list yet. */
+@Composable
+fun Note(icon: Int, title: String, text: String, extra: @Composable ColumnScope.() -> Unit = {}) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)).padding(20.dp, 28.dp, 20.dp, 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(p.fill.copy(alpha = .14f)), Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(30.dp), tint = p.tint)
+        }
+        Text(title, Modifier.padding(top = 14.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(text, Modifier.padding(top = 6.dp), color = p.muted, lineHeight = 21.sp, textAlign = TextAlign.Center)
+        extra()
+    }
 }
 
 private val images = android.util.LruCache<String, ImageBitmap>(40)

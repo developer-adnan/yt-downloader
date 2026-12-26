@@ -54,4 +54,17 @@ class LogicTest {
         assertTrue(DownloadService.explain("ERROR: [youtube] $id: Sign in to confirm you’re not a bot. Use --cookies").startsWith("YouTube is asking"))
         assertTrue(DownloadService.explain("ERROR: [Instagram] abc: Instagram sent an empty media response").contains("needs a login"))
     }
+
+    @Test fun statusFoldersFromWhateverWasPicked() {
+        val base = "primary:Android/media/com.whatsapp.w4b/WhatsApp Business"
+        fun find(root: String, app: WhatsApp = WhatsApp.BUSINESS, accounts: List<String> = emptyList()) = Statuses.statusFolders(app, root) { accounts }
+        for (root in listOf(base, "primary:Android/media/com.whatsapp.w4b", "primary:Android/media", "$base/Media", "$base/Media/.Statuses"))
+            assertEquals(root, listOf("$base/Media/.Statuses"), find(root))
+        assertTrue("$base/accounts/1001/Media/.Statuses" in find(base, accounts = listOf("$base/accounts/1001")))
+        assertEquals(listOf("primary:WhatsApp Business/Media/.Statuses"), find("primary:WhatsApp Business"))
+        // The two apps' folder names start alike and must not be mixed up.
+        assertTrue(find(base, WhatsApp.PERSONAL).isEmpty())
+        assertTrue(find("primary:Android/media/com.whatsapp").isEmpty())
+        assertTrue(find("primary:Download").isEmpty())
+    }
 }
