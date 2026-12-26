@@ -1,7 +1,8 @@
 const $ = (id) => document.getElementById(id);
 const picked = (name) => document.querySelector(`input[name=${name}]:checked`).value;
 const HELPER = "http://127.0.0.1:8765";
-const START_CMD = "~/yt-helper/install.command";
+const WINDOWS = navigator.userAgent.includes("Windows");
+const START_CMD = WINDOWS ? "%USERPROFILE%\\yt-helper\\install-windows.bat" : "~/yt-helper/install.command";
 
 let tabId, video, jobId = null, following = null, start = 0, end = 0;
 
@@ -109,7 +110,7 @@ async function openLink(text = $("link").value) {
   }
 }
 function needHelper(retry) {
-  showMessage("Start the helper", "Paste this in Terminal once. After that it starts by itself:", START_CMD, "Copy and check again", async () => {
+  showMessage("Start the helper", `Paste this in ${WINDOWS ? "Command Prompt" : "Terminal"} once. After that it starts by itself:`, START_CMD, "Copy and check again", async () => {
     await navigator.clipboard.writeText(START_CMD);
     $("msgBtn").textContent = "Copied. Click again once it is running";
     $("msgBtn").onclick = retry;
@@ -215,7 +216,7 @@ async function follow(job) {
       setStatus("Saved in Downloads/YT-Tool", "ok");
       $("status").title = state.name;
       $("go").disabled = false;
-      $("goText").textContent = "Show in Finder";
+      $("goText").textContent = WINDOWS ? "Show in folder" : "Show in Finder";
       $("go").onclick = () => api("/reveal", { job: jobId }).catch((e) => fail(e.message));
       return;
     }
@@ -298,7 +299,8 @@ async function showVideo() {
 // Optional: download with the YouTube account that is signed in to Chrome. Off until the user turns it on.
 let signin = false;
 function showSignin(blocked) {
-  $("signin").hidden = !signin && !(blocked && !video?.other);
+  // Chrome on Windows does not let other programs read its sign-in.
+  $("signin").hidden = !signin && !(!WINDOWS && blocked && !video?.other);
   $("signinText").textContent = signin
     ? "Downloads use the YouTube account signed in to Chrome."
     : "You can download with the YouTube account signed in to Chrome. YouTube may limit or suspend accounts used this way, so a spare account is safer. Your Mac will ask for its password so the helper can read Chrome's cookies.";

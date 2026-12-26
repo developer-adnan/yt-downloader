@@ -5,7 +5,7 @@ Listens only on 127.0.0.1:8765. Files are saved to ~/Downloads/YT-Tool.
 POST /download  -> {"job": id}       starts a download in the background
 GET  /jobs/<id> -> status, percent   polled by the popup
 POST /info     {"url": ...}        title, length and cover
-POST /reveal    {"job": id}          shows the finished file in Finder
+POST /reveal    {"job": id}          shows the finished file in Finder or File Explorer
 """
 import base64
 import errno
@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.request
 import uuid
@@ -21,6 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 HOST, PORT = "127.0.0.1", 8765
+WINDOWS = os.name == "nt"
+# Started without a window on Windows, so yt-dlp must not open one either. Its output is always UTF-8.
+RUN = {"text": True, "encoding": "utf-8", "errors": "replace",
+       "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
 OUT_DIR = os.path.expanduser("~/Downloads/YT-Tool")
 YTDLP = shutil.which("yt-dlp") or "/opt/homebrew/bin/yt-dlp"
 FFMPEG_DIR = os.path.dirname(shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg")
@@ -44,6 +49,8 @@ def explain(error):
         return "This video has no sound, so there is no MP3 to make. Choose MP4."
     if "not a bot" in low:
         return "YouTube is asking this computer to prove it is not a bot. Try again later or on another network."
+    if WINDOWS and ("cookie database" in low or "cookies database" in low or "decrypt" in low):
+        return "Chrome on Windows does not let other programs read its sign-in. Turn the sign-in option off."
     if "could not find chrome cookies" in low or "operation not permitted" in low:
         return ("macOS is not letting the helper read Chrome's sign-in. In System Settings > Privacy & Security > "
                 "Full Disk Access, turn on Terminal. Then run uninstall.command and start server.py from Terminal.")
@@ -60,8 +67,8 @@ def explain(error):
 
 def video_info(url):
     """Title, length and cover for sites the popup cannot read by itself."""
-    proc = subprocess.run([YTDLP, "--no-playlist", "--playlist-items", "1", "--dump-json", url],
-                          capture_output=True, text=True, timeout=60)
+    proc = subprocess.run([YTDLP, "--encoding", "utf-8", "--no-playlist", "--playlist-items", "1", "--dump-json", url],
+                          capture_output=True, timeout=60, **RUN)
     if proc.returncode or not proc.stdout.strip():
         errors = [l for l in proc.stderr.splitlines() if l.startswith("ERROR")]
         raise ValueError(explain(errors[-1] if errors else ""))
@@ -78,14 +85,14 @@ def video_info(url):
     seconds = data.get("duration")
     if not seconds and data.get("formats"):  # Instagram does not say; the file itself does
         probe = subprocess.run([os.path.join(FFMPEG_DIR, "ffprobe"), "-v", "error", "-show_entries", "format=duration",
-                                "-of", "csv=p=0", data["formats"][-1]["url"]], capture_output=True, text=True, timeout=15)
+                                "-of", "csv=p=0", data["formats"][-1]["url"]], capture_output=True, timeout=15, **RUN)
         seconds = float(probe.stdout) if re.fullmatch(r"[\d.]+\s*", probe.stdout) else 0
     title = re.sub(VIEWS, "", data.get("title") or "Video")
     return {"title": title, "duration": round(seconds or 0), "cover": cover}
 
 
 def build_command(req):
-    cmd = [YTDLP, "--no-playlist", "--playlist-items", "1",
+    cmd = [YTDLP, "--encoding", "utf-8", "--no-playlist", "--playlist-items", "1",
            "--replace-in-metadata", "title", VIEWS, "", "--ffmpeg-location", FFMPEG_DIR,
            "--print", "after_move:FILE %(filepath)s",
            "--progress", "--newline",
@@ -124,7 +131,7 @@ def build_command(req):
 def run_job(job, cmd, is_mp4):
     error = ""
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **RUN)
         for line in proc.stdout:
             line = line.strip()
             if line.startswith("PROG "):
@@ -148,6 +155,17 @@ def run_job(job, cmd, is_mp4):
         error = str(exc)
     job["error"] = explain(error)
     job["status"] = "error"
+
+
+def reveal(path):
+    if WINDOWS:  # needs exactly this quoting, which a list of arguments would change
+        subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+    else:
+        subprocess.run(["open", "-R", path])
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = not WINDOWS  # on Windows this would let two helpers share the port
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -180,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                 job = JOBS.get(req.get("job"))
                 if not job or not job["file"] or not os.path.exists(job["file"]):
                     return self._json(404, {"error": "File not found"})
-                subprocess.run(["open", "-R", job["file"]])
+                reveal(job["file"])
                 return self._json(200, {"status": "ok"})
             if self.path not in ("/download", "/info"):
                 return self._json(404, {"error": "not found"})
@@ -201,12 +219,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if sys.stdout is None or sys.stderr is None:  # pythonw has no window to print to
+        sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "helper.log"), "w",
+                                       encoding="utf-8", buffering=1)
     try:
-        server = ThreadingHTTPServer((HOST, PORT), Handler)
+        server = Server((HOST, PORT), Handler)
         print(f"YT helper running on http://{HOST}:{PORT}  (saving to {OUT_DIR})", flush=True)
         server.serve_forever()
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
+        if exc.errno not in (errno.EADDRINUSE, errno.EACCES):
             raise
+        if WINDOWS:
+            raise SystemExit("The helper is already running, or another program uses port 8765.")
         raise SystemExit("The helper is already running, there is nothing more to start.\n"
                          f"To restart it from here:  kill $(lsof -tiTCP:{PORT} -sTCP:LISTEN); python3 server.py")
