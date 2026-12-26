@@ -46,7 +46,7 @@ def explain(error):
         return "YouTube is asking this computer to prove it is not a bot. Try again later or on another network."
     if "could not find chrome cookies" in low or "operation not permitted" in low:
         return ("macOS is not letting the helper read Chrome's sign-in. In System Settings > Privacy & Security > "
-                "Full Disk Access, turn on Terminal, then restart the helper from Terminal.")
+                "Full Disk Access, turn on Terminal. Then run uninstall.command and start server.py from Terminal.")
     if "cookies database" in low or "decrypt" in low or "keychain" in low:
         return "Could not read the YouTube sign-in from Chrome. Allow the Mac password prompt and try again."
     if any(w in low for w in ("log in", "login", "logged-in", "cookies", "empty media response", "private")):
@@ -151,6 +151,10 @@ def run_job(job, cmd, is_mp4):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        if self.command != "GET":  # the popup asks for progress twice a second
+            super().log_request(code, size)
+
     def _json(self, code, body):
         data = json.dumps(body).encode()
         self.send_response(code)

@@ -14,12 +14,15 @@ Works with public videos on YouTube, Facebook, Instagram and TikTok.
 Needs [Homebrew](https://brew.sh) and Python 3.9 or newer.
 
 ```sh
-brew install yt-dlp ffmpeg
 git clone https://github.com/developer-adnan/yt-downloader.git ~/yt-helper
-cd ~/yt-helper && python3 server.py
+~/yt-helper/install.command
 ```
 
-Leave that window open. In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder.
+This installs yt-dlp and ffmpeg, starts the helper, and starts it again at every login. Run it again to update yt-dlp.
+
+One step is left, which Chrome only lets you do yourself: on `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder.
+
+To stop the helper and its start at login, run `~/yt-helper/uninstall.command`.
 
 Files are saved in `~/Downloads/YT-Tool`.
 

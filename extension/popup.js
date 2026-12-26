@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const picked = (name) => document.querySelector(`input[name=${name}]:checked`).value;
 const HELPER = "http://127.0.0.1:8765";
-const START_CMD = "cd ~/yt-helper && python3 server.py";
+const START_CMD = "~/yt-helper/install.command";
 
 let tabId, video, jobId = null, following = null, start = 0, end = 0;
 
@@ -109,7 +109,7 @@ async function openLink(text = $("link").value) {
   }
 }
 function needHelper(retry) {
-  showMessage("Start the helper", "Paste this in Terminal and leave that window open:", START_CMD, "Copy and check again", async () => {
+  showMessage("Start the helper", "Paste this in Terminal once. After that it starts by itself:", START_CMD, "Copy and check again", async () => {
     await navigator.clipboard.writeText(START_CMD);
     $("msgBtn").textContent = "Copied. Click again once it is running";
     $("msgBtn").onclick = retry;
@@ -190,7 +190,7 @@ async function download() {
     localStorage.setItem("job", JSON.stringify({ job, video: video.id }));
     follow(job);
   } catch (e) {
-    fail(e instanceof TypeError ? "The helper stopped. Start it in Terminal and try again." : e.message);
+    fail(e instanceof TypeError ? "The helper is not running. Close and reopen this window to start it." : e.message);
   }
 }
 
