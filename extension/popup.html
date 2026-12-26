@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>YT Downloader</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="backdrop"><div></div></div>
+
+  <section id="message" hidden>
+    <img src="icons/icon128.png" alt="">
+    <h1 id="msgTitle"></h1>
+    <p id="msgText"></p>
+    <code id="msgCode" hidden></code>
+    <form id="linkForm" hidden>
+      <input id="link" type="text" inputmode="url" placeholder="https://…" aria-label="Video link" spellcheck="false" autocomplete="off">
+      <p id="linkError" role="alert"></p>
+      <button id="linkGo" class="primary"><span id="linkGoText">Continue</span></button>
+    </form>
+    <button id="msgBtn" class="primary" hidden></button>
+  </section>
+
+  <main id="app" hidden>
+    <header>
+      <img id="cover" alt="">
+      <div>
+        <h1 id="title"></h1>
+        <span id="length"></span>
+        <button id="otherLink" class="link" hidden>Use another link</button>
+      </div>
+    </header>
+
+    <div class="segmented" role="radiogroup" aria-label="Format">
+      <label><input type="radio" name="format" value="mp3" checked><span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 12.2V3.4l7-1.5v8.8"/><circle cx="4.2" cy="12.2" r="1.8"/><circle cx="11.2" cy="10.7" r="1.8"/></svg>MP3</span></label>
+      <label><input type="radio" name="format" value="mp4"><span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.2" y="3.5" width="9" height="9" rx="2.2"/><path d="m10.2 7 4.3-2.3v6.6L10.2 9"/></svg>MP4</span></label>
+    </div>
+
+    <div class="segmented four" id="mp3opts" role="radiogroup" aria-label="MP3 bitrate in kbps">
+      <label><input type="radio" name="bitrate" value="320" checked><span>320 kbps</span></label>
+      <label><input type="radio" name="bitrate" value="256"><span>256</span></label>
+      <label><input type="radio" name="bitrate" value="192"><span>192</span></label>
+      <label><input type="radio" name="bitrate" value="128"><span>128</span></label>
+    </div>
+    <div class="segmented four" id="mp4opts" role="radiogroup" aria-label="Video quality" hidden>
+      <label><input type="radio" name="height" value="2160"><span>4K</span></label>
+      <label><input type="radio" name="height" value="1440"><span>1440p</span></label>
+      <label><input type="radio" name="height" value="1080" checked><span>1080p</span></label>
+      <label><input type="radio" name="height" value="720"><span>720p</span></label>
+    </div>
+
+    <section id="trim" class="card">
+      <div class="trimhead">
+        <h2>Trim</h2>
+        <span id="clip"></span>
+        <button id="reset" class="link" hidden>Reset</button>
+      </div>
+      <div class="film">
+        <div id="strip"><div></div><div></div><div></div><i id="sel"></i></div>
+        <input type="range" id="rStart" min="0" step="1" aria-label="Trim start">
+        <input type="range" id="rEnd" min="0" step="1" aria-label="Trim end">
+      </div>
+      <div class="times">
+        <div>
+          <label for="tStart">From</label>
+          <input id="tStart" spellcheck="false" autocomplete="off">
+          <button id="nowStart" class="link">Use current time</button>
+        </div>
+        <div>
+          <label for="tEnd">To</label>
+          <input id="tEnd" spellcheck="false" autocomplete="off">
+          <button id="nowEnd" class="link">Use current time</button>
+        </div>
+      </div>
+    </section>
+
+    <button id="go" class="primary"><i id="fill"></i><span id="goText"></span></button>
+    <p id="status" role="status"></p>
+  </main>
+
+  <section id="signin" class="card" hidden>
+    <p id="signinText"></p>
+    <button id="signinBtn" class="link"></button>
+  </section>
+<script src="popup.js"></script>
+</body>
+</html>
