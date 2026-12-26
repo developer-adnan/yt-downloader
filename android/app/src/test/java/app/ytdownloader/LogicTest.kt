@@ -67,4 +67,11 @@ class LogicTest {
         assertTrue(find("primary:Android/media/com.whatsapp").isEmpty())
         assertTrue(find("primary:Download").isEmpty())
     }
+
+    @Test fun newerVersions() {
+        for ((a, b) in listOf("v1.2.0" to "1.1.0", "1.10.0" to "1.9.9", "2.0" to "1.9.9", "1.2.0.1" to "1.2.0")) {
+            assertTrue(Updates.isNewer(a, b)); assertFalse(Updates.isNewer(b, a))
+        }
+        assertFalse(Updates.isNewer("v1.2.0", "1.2.0")); assertFalse(Updates.isNewer("1.2", "1.2.0")); assertFalse(Updates.isNewer("nightly", "1.2.0"))
+    }
 }

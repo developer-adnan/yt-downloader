@@ -39,6 +39,8 @@ The APKs are in `android/app/build/outputs/apk/release`. `arm64-v8a` is for most
 
 Files are saved in `Music/YT-Tool`, `Movies/YT-Tool` and `Pictures/YT-Tool`. Tap Change next to "Save to" to pick another folder.
 
+From version 1.2.0 the app looks for new GitHub releases by itself. Tap Update, then Install. Updates only install if they are signed with the same key as the installed app.
+
 WhatsApp and WA Business each need folder access once, under Statuses. Dual Apps and work profile copies cannot be read.
 
 ## Known limits

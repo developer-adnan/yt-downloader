@@ -63,6 +63,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        Updates.check(applicationContext, (application as App).scope)
+    }
+
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     /** Opens the same popup that Share opens. */
@@ -77,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private fun Home() {
         val p = LocalPalette.current
         val items by Downloads.items.collectAsState()
+        val update by Updates.state.collectAsState()
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var app by rememberSaveable { mutableIntStateOf(0) }
         val downloadsList = rememberLazyListState()
@@ -96,6 +102,7 @@ class MainActivity : ComponentActivity() {
                     statusItems(statuses)
                     return@LazyColumn
                 }
+                if (update != UpdateState.None && update != UpdateState.Checking) item(key = "update") { UpdateCard(update) }
                 item { LinkBox() }
                 item { FolderRow() }
                 if (items.isEmpty()) item {
@@ -108,6 +115,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 item { EngineRow() }
+                item { AppRow(update) }
             }
             TabBar(tab, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 12.dp)) { tab = it }
         }
@@ -143,11 +151,9 @@ class MainActivity : ComponentActivity() {
                     cursorBrush = SolidColor(p.fill), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions { go() })
             }
-            Box(Modifier.height(46.dp).clip(CircleShape).background(p.fill).clickable(role = Role.Button) {
+            Pill(if (link.isEmpty()) "Paste" else "Open") {
                 if (link.isEmpty()) getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let { link = it.toString() }
                 if (link.isEmpty()) toast("Copy a video link first") else go()
-            }.padding(horizontal = 22.dp), Alignment.Center) {
-                Text(if (link.isEmpty()) "Paste" else "Open", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -218,6 +224,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    private fun UpdateCard(state: UpdateState) {
+        val p = LocalPalette.current
+        val scope = (application as App).scope
+        Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).background(p.fill.copy(alpha = .12f)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable fun Words(title: String, text: String, color: Color = p.muted, bar: Int? = null) {
+                Column(Modifier.weight(1f).padding(start = 4.dp, end = 10.dp)) {
+                    Text(title, fontWeight = FontWeight.Bold)
+                    Text(text, color = color, fontSize = 13.sp)
+                    if (bar != null) LinearProgressIndicator({ bar / 100f }, Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), color = p.fill, trackColor = p.line, drawStopIndicator = {})
+                }
+            }
+            when (state) {
+                is UpdateState.Available -> {
+                    Words("Version ${state.update.version} is available", state.error ?: "${state.update.size / 1_000_000} MB", if (state.error != null) p.err else p.muted)
+                    Pill(if (state.error != null) "Try again" else "Update") { Updates.download(applicationContext, scope) }
+                }
+                is UpdateState.Loading -> {
+                    Words("Downloading version ${state.update.version}", "${state.percent}%", bar = state.percent)
+                    RoundIcon(R.drawable.ic_close, "Cancel") { Updates.cancel() }
+                }
+                is UpdateState.Ready -> {
+                    Words("Version ${state.update.version} is ready", "Your downloads and settings stay.")
+                    Pill("Install") {
+                        // Installing closes the app, which would cut off a running download.
+                        if (Downloads.items.value.any { it.status.active }) toast("Wait for your downloads to finish first")
+                        else launch(Updates.installIntent(this@MainActivity, state.file))
+                    }
+                }
+                else -> {}
+            }
+        }
+    }
+
+    @Composable
+    private fun Pill(text: String, onClick: () -> Unit) {
+        Box(Modifier.height(46.dp).clip(CircleShape).background(LocalPalette.current.fill).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp), Alignment.Center) { Text(text, color = Color.White, fontWeight = FontWeight.SemiBold) }
+    }
+
+    @Composable
+    private fun AppRow(state: UpdateState) {
+        val p = LocalPalette.current
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("App version ${remember { Updates.version(this@MainActivity) }}", Modifier.weight(1f), color = p.muted, fontSize = 13.sp)
+            if (state == UpdateState.Checking) Text("Checking…", Modifier.padding(8.dp, 12.dp), color = p.muted, fontSize = 14.sp)
+            else if (state == UpdateState.None) LinkText("Check for update") {
+                Updates.check(applicationContext, (application as App).scope) { runOnUiThread { toast(it) } }
+            }
+        }
+    }
+
     /** These sites change often; a newer yt-dlp is the usual fix when downloads stop working. */
     @Composable
     private fun EngineRow() {
@@ -228,7 +286,7 @@ class MainActivity : ComponentActivity() {
         Row(Modifier.fillMaxWidth().padding(4.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Download engine $version", Modifier.weight(1f), color = p.muted, fontSize = 13.sp)
             if (busy) Text("Updating…", Modifier.padding(8.dp, 12.dp), color = p.muted, fontSize = 14.sp)
-            else LinkText("Update") {
+            else LinkText("Update engine") {
                 busy = true
                 scope.launch {
                     val result = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Engine.update(applicationContext) } }
